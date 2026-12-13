@@ -474,7 +474,7 @@ or `2021-06` is the start of that year or month; CLI `--as-of`), or a
 `relations.list` takes `as_of` and `known_at` too (CLI `relation list --as-of`,
 MCP `list_relations`), so listing the relations of one entity at a past date
 needs no walk. A list cursor carries both times, so pass the same ones on every
-page.
+page. `relations.iterate` takes them as well and reads every page at that time.
 
 ```python
 await graph.relations.list(from_entity="person:ann", as_of="2025-06-01")
