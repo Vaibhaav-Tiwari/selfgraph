@@ -1428,6 +1428,8 @@ function relationCommands(program: Command<[], GlobalOptions>): void {
       .option("--type <type>")
       .option("--to <id>")
       .option("--include-invalidated", "also list relations a contradiction retired")
+      .option("--as-of <iso>", `list the relations valid at this time (${ISO})`, timeArg("as_of"))
+      .option("--known-at <iso>", `list only what the graph held at this time (${ISO})`, timeArg("known_at"))
       .option("--valid-from <iso>", `inclusive start of an event-time range (${ISO})`, timeArg("valid_from"))
       .option("--valid-to <iso>", `exclusive end of the event-time range (${ISO})`, timeArg("valid_to"))
       .addOption(validModeOption()),
@@ -1440,6 +1442,8 @@ function relationCommands(program: Command<[], GlobalOptions>): void {
         cursor: o.cursor,
         limit: o.limit,
         include_invalidated: o.includeInvalidated === true,
+        as_of: o.asOf,
+        known_at: o.knownAt,
         valid_from: o.validFrom,
         valid_to: o.validTo,
         valid_mode: o.validMode,

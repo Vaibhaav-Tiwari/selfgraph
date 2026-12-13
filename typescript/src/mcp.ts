@@ -979,7 +979,8 @@ export const TOOLS: Tool[] = [
     name: "list_relations",
     description:
       "List current relationships, optionally filtered by endpoints and/or type. include_invalidated also lists " +
-      "relationships a contradiction retired, with invalidated_at and invalidated_by set. valid_from (inclusive) and " +
+      "relationships a contradiction retired, with invalidated_at and invalidated_by set. as_of lists the versions valid " +
+      "at that time, and known_at only what the graph held then, as in retrieve. valid_from (inclusive) and " +
       "valid_to (exclusive), ISO 8601 or relative such as 7d, list instead the versions valid at some time in that " +
       "event-time range; valid_mode starts keeps only those that took effect in it.",
     input: {
@@ -989,6 +990,8 @@ export const TOOLS: Tool[] = [
       limit,
       cursor,
       include_invalidated: z.boolean().default(false),
+      as_of: optStr,
+      known_at: optStr,
       valid_from: optStr,
       valid_to: optStr,
       valid_mode: z.enum(VALID_MODES).default("overlaps"),
@@ -1001,6 +1004,8 @@ export const TOOLS: Tool[] = [
         limit: a.limit,
         cursor: a.cursor,
         include_invalidated: a.include_invalidated,
+        as_of: a.as_of,
+        known_at: a.known_at,
         valid_from: a.valid_from,
         valid_to: a.valid_to,
         valid_mode: a.valid_mode,

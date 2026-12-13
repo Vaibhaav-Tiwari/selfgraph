@@ -3393,6 +3393,7 @@ async def choice_errors(graph):
         "range_reversed": await error_of(graph.search("x", valid_from="2024-10-01", valid_to="2024-07-01")),
         "range_starts_alone": await error_of(graph.relations.list(valid_mode="starts")),
         "relations_empty_type": [await error_of(graph.relations.list(type=blank)) for blank in ("", " ")],
+        "list_range_with_as_of": await error_of(graph.relations.list(as_of="2024-08-01", valid_from="2024-07-01")),
         "range_bad_mode": await error_of(graph.retrieve("x", valid_from="2024-07-01", valid_mode="during")),
         "entity_missing_near": await error_of(graph.entities.delete("person:jane-do")),
         "read_missing_near": [

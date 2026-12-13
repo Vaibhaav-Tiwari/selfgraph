@@ -172,3 +172,42 @@ def test_a_range_is_checked_on_every_surface(capsys):
         assert [r["from_entity"] for r in found["subgraph"]["relations"]] == ["person:bob"]
         with pytest.raises(ValidationError, match="pass as_of or a valid_from and valid_to range"):
             run(srv.retrieve("Acme", as_of="2024-08-01", **Q3))
+
+
+def test_a_list_reads_relations_as_of_a_time_on_every_surface(capsys):
+    g = employment_graph("list-as-of", contradiction="supersede")
+    acme = run(g.relations.create("person:ann", "WORKS_AT", "company:acme", event_time="2024-01-01"))
+    run(g.relations.update(acme.id, set_properties={"role": "cto"}, event_time="2024-03-01"))
+    learned = instant()
+    run(g.relations.create("person:ann", "WORKS_AT", "company:globex", event_time="2024-08-01"))
+
+    def held(**at):
+        return [(r.to_entity, r.properties.get("role")) for r in run(g.relations.list(**at)).items]
+
+    assert held(as_of="2023-12-01") == []
+    assert held(as_of="2024-02-01") == [("company:acme", None)]
+    assert held(as_of="2024-05-01") == [("company:acme", "cto")]
+    assert held(as_of="2024-09-01") == [("company:globex", None)]
+    assert held(as_of="2024-09-01", known_at=learned) == [("company:acme", "cto")]
+    assert held(known_at=learned) == [("company:acme", "cto")]
+    with pytest.raises(ValidationError, match="pass as_of or a valid_from and valid_to range, not both") as err:
+        run(g.relations.list(as_of="2024-08-01", **Q3))
+    assert err.value.field == "as_of"
+
+    listed = cli(g, ["relation", "list", "--as-of", "2024-05-01"], capsys)["items"]
+    assert [(r["to_entity"], r["properties"].get("role")) for r in listed] == [("company:acme", "cto")]
+    with mcp_session("list-as-of-mcp") as srv:
+        for fact in (hired("Ann", "Acme", "2024-02-10"), hired("Bob", "Globex", "2024-08-05")):
+            run(srv.insert_facts(fact))
+        listed = run(srv.list_relations(as_of="2024-05-01"))["items"]
+        assert [r["from_entity"] for r in listed] == ["person:ann"]
+
+
+def test_a_list_cursor_carries_as_of_and_known_at():
+    g = staffed("list-as-of")
+    first = run(g.relations.list(limit=1, as_of="2024-09-01"))
+    rest = run(g.relations.list(limit=1, cursor=first.next_cursor, as_of="2024-09-01"))
+    assert sorted(r.from_entity for r in [*first.items, *rest.items]) == ["person:ann", "person:bob"]
+    for other in ({}, {"as_of": "2024-12-01"}, {"as_of": "2024-09-01", "known_at": "2024-09-01"}):
+        with pytest.raises(ValidationError, match="was returned for other filters"):
+            run(g.relations.list(limit=1, cursor=first.next_cursor, **other))

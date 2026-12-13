@@ -471,6 +471,15 @@ or `2021-06` is the start of that year or month; CLI `--as-of`), or a
 [relative time](inserting.md#relative-times) such as `7d`. A record's effective time is its
 `event_time` if set, else its `created_at`.
 
+`relations.list` takes `as_of` and `known_at` too (CLI `relation list --as-of`,
+MCP `list_relations`), so listing the relations of one entity at a past date
+needs no walk. A list cursor carries both times, so pass the same ones on every
+page.
+
+```python
+await graph.relations.list(from_entity="person:ann", as_of="2025-06-01")
+```
+
 | Record | Visible at T when |
 |--------|-------------------|
 | Relations and preferences | Among the versions with an effective time at or before T, the highest revision wins. It is valid unless the first invalidation recorded on it, or a later revision, happened at or before T. With no version by T, it is left out. |
