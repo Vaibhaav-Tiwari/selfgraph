@@ -197,6 +197,8 @@ class Relations(Resource):
         to_entity: str | None = None,
         limit: int = DEFAULT_PAGE_LIMIT,
         include_invalidated: bool = False,
+        as_of: date | str | None = None,
+        known_at: date | str | None = None,
         **options: Unpack[_NoOptions],
     ) -> AsyncIterator[Relation]:
         """Yield every relation across pages, following the list cursor.
@@ -206,10 +208,14 @@ class Relations(Resource):
         @param to_entity (str | None): filter by target entity.
         @param limit (int): the page size per fetch, not a cap; iteration yields every match.
         @param include_invalidated (bool): also yield relations a contradiction invalidated.
+        @param as_of (date | str | None): yield instead the versions valid at this time.
+        @param known_at (date | str | None): yield only what the graph held at this time.
         @return (AsyncIterator[Relation]): every matching relation.
         """
         check_options(
-            "relations.iterate", options, ["from_entity", "type", "to_entity", "limit", "include_invalidated"]
+            "relations.iterate",
+            options,
+            ["from_entity", "type", "to_entity", "limit", "include_invalidated", "as_of", "known_at"],
         )
         return paginate(
             self.list,
@@ -218,6 +224,8 @@ class Relations(Resource):
             to_entity=to_entity,
             limit=limit,
             include_invalidated=include_invalidated,
+            as_of=as_of,
+            known_at=known_at,
         )
 
     async def update(

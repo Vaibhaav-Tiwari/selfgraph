@@ -191,7 +191,13 @@ export class Relations extends Resource {
   async list(options: RelationListOptions = {}): Promise<Page<Relation>> {
     checkOptions("relations.list", options, LIST_KEYS);
     requireBool("include_invalidated", options.include_invalidated ?? false);
-    const given = ops.parseAsOf(options.as_of, options.known_at, options.valid_from, options.valid_to, options.valid_mode);
+    const given = ops.parseAsOf(
+      options.as_of,
+      options.known_at,
+      options.valid_from,
+      options.valid_to,
+      options.valid_mode,
+    );
     await this.graph.ensureReady();
     const named = typeof options.type === "string" && pyStrip(options.type) ? options.type : null;
     const rtype = named === null ? options.type : normalizeRelType(canonicalRelationType(named, this.graph.schema));
@@ -201,7 +207,9 @@ export class Relations extends Resource {
       rtype ?? null,
       canonicalId(options.to_entity ?? null),
       options.include_invalidated ?? false,
-      ...[options.as_of, options.known_at, options.valid_from, options.valid_to].map((v) => (typeof v === "string" ? v : toIso(v))),
+      ...[options.as_of, options.known_at, options.valid_from, options.valid_to].map((v) =>
+        typeof v === "string" ? v : toIso(v),
+      ),
       options.valid_mode ?? "overlaps",
     ];
     return this.pageById("relation", options, scope, async (store, ns, window) =>
@@ -220,16 +228,16 @@ export class Relations extends Resource {
   /**
    * Yield every match across pages, following the list cursor.
    *
-   * @param options (object): the list filters, and limit: the page size per fetch, not a cap; iteration yields every match; with a schema, an alias matches its type.
+   * @param options (object): the list filters, and limit: the page size per fetch, not a cap; iteration yields every match; with a schema, an alias matches its type. as_of and known_at read the graph at that time, as list does.
    * @return (AsyncGenerator<Relation>): every matching relation.
    */
   iterate(
-    options: Omit<RelationListOptions, "cursor" | "as_of" | "known_at" | "valid_from" | "valid_to" | "valid_mode"> = {},
+    options: Omit<RelationListOptions, "cursor" | "valid_from" | "valid_to" | "valid_mode"> = {},
   ): AsyncGenerator<Relation> {
     checkOptions(
       "relations.iterate",
       options,
-      LIST_KEYS.filter((k) => k !== "cursor" && k !== "as_of" && k !== "known_at" && !k.startsWith("valid_")),
+      LIST_KEYS.filter((k) => k !== "cursor" && !k.startsWith("valid_")),
     );
     return paginate((cursor) => this.list({ ...options, cursor }));
   }

@@ -148,6 +148,18 @@ function suite(spec: StoreSpec) {
     }
   });
 
+  it("iterates relations as of a time across pages", async () => {
+    const g = await staffed(open({ schema: SINGLE_EMPLOYER }));
+    const collect = async (at: Record<string, string | Date>) => {
+      const seen: string[] = [];
+      for await (const r of g.relations.iterate({ limit: 1, ...at })) seen.push(r.from_entity);
+      return seen.sort();
+    };
+    expect(await collect({ as_of: "2024-09-01" })).toEqual(["person:ann", "person:bob"]);
+    expect(await collect({ as_of: "2024-03-01" })).toEqual(["person:ann"]);
+    expect(await collect({ as_of: "2024-09-01", known_at: new Date() })).toEqual(["person:ann", "person:bob"]);
+  });
+
   it("reads a range as the graph held it with known_at", async () => {
     const g = open({ schema: SINGLE_EMPLOYER, contradiction: "supersede" });
     await g.insert.facts(hired("Ann", "Acme", "2024-01-01"));

@@ -211,3 +211,14 @@ def test_a_list_cursor_carries_as_of_and_known_at():
     for other in ({}, {"as_of": "2024-12-01"}, {"as_of": "2024-09-01", "known_at": "2024-09-01"}):
         with pytest.raises(ValidationError, match="was returned for other filters"):
             run(g.relations.list(limit=1, cursor=first.next_cursor, **other))
+
+
+def test_iterate_reads_relations_as_of_a_time_across_pages():
+    g = staffed("iterate-as-of")
+
+    async def collect(**at):
+        return sorted([r.from_entity async for r in g.relations.iterate(limit=1, **at)])
+
+    assert run(collect(as_of="2024-09-01")) == ["person:ann", "person:bob"]
+    assert run(collect(as_of="2024-03-01")) == ["person:ann"]
+    assert run(collect(as_of="2024-09-01", known_at=instant())) == ["person:ann", "person:bob"]
