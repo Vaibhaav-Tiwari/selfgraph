@@ -136,6 +136,32 @@ function suite(spec: StoreSpec) {
     );
   });
 
+  it("keeps retired relations to what known_at knew with include_invalidated", async () => {
+    const g = open({ schema: SINGLE_EMPLOYER, contradiction: "supersede" });
+    await g.entities.create("Ann", "Person");
+    await g.entities.create("Acme", "Company");
+    await g.entities.create("Globex", "Company");
+    const pause = () => new Promise((r) => setTimeout(r, 10));
+    await pause();
+    const before = new Date();
+    await pause();
+    const acme = await g.relations.create("person:ann", "WORKS_AT", "company:acme", { event_time: "2024-01-01" });
+    await pause();
+    const learned = new Date();
+    await pause();
+    await g.relations.create("person:ann", "WORKS_AT", "company:globex", { event_time: "2024-08-01" });
+    const held = async (at: Record<string, string | Date>) =>
+      (await g.relations.list({ include_invalidated: true, ...at })).items.map((r) => [r.to_entity, r.is_current]);
+    expect(await held({ known_at: "2025-01-01" })).toEqual([]);
+    expect(await held({ known_at: before })).toEqual([]);
+    expect(await held({ known_at: learned })).toEqual([["company:acme", true]]);
+    expect((await held({})).sort()).toEqual([
+      ["company:acme", false],
+      ["company:globex", true],
+    ]);
+    expect(await g.relations.get(acme.id)).toBeNull();
+  });
+
   it("carries as_of and known_at in a list cursor", async () => {
     const g = await staffed(open({ schema: SINGLE_EMPLOYER }));
     const first = await g.relations.list({ limit: 1, as_of: "2024-09-01" });

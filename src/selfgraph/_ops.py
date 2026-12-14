@@ -5045,7 +5045,9 @@ def _pick_as_of(edges: list[dict], decode: Callable[[dict], Any], as_of: AsOf, r
     @param edges (list[dict]): the edge versions.
     @param decode (Callable[[dict], Any]): turns an edge row into a Relation or Preference.
     @param as_of (AsOf): the valid time, and the time the graph knew it by.
-    @param retired (bool): keep the newest version of one invalidated by then instead of leaving it out.
+    @param retired (bool): keep the newest version of one invalidated by then instead of leaving it out. With
+        as_of.known, only a version written by then whose invalidation was also written by then counts, shown as the
+        graph held it then.
     @return (list[Any]): the valid versions, one per id at most.
     """
     versions: dict[str, list[Any]] = {}
@@ -5054,18 +5056,29 @@ def _pick_as_of(edges: list[dict], decode: Callable[[dict], Any], as_of: AsOf, r
     picked = []
     for group in versions.values():
         version = version_as_of(group, as_of) if as_of.window is None else version_in(group, as_of)
-        newest = max(group, key=lambda v: v.revision)
-        if (
-            version is None
-            and retired
-            and as_of.window is None
-            and newest.invalidated_at
-            and aware(newest.invalidated_at) <= as_of.valid
-        ):
-            version = newest
+        if version is None and retired and as_of.window is None:
+            version = _retired_as_of(group, as_of)
         if version is not None:
             picked.append(version)
     return picked
+
+
+def _retired_as_of(versions: list[Any], as_of: AsOf) -> Any:
+    """The newest version of a relation or preference retired by a point in time, as the graph knew it then.
+
+    @param versions (list[Relation | Preference]): every version of one relation or preference.
+    @param as_of (AsOf): the valid time, and the time the graph knew it by.
+    @return (Relation | Preference | None): the newest version written by as_of.known, when its invalidation was
+        also written by then and happened at or before as_of.valid; None otherwise.
+    """
+    known = [v for v in versions if _known_by(v.created_at, as_of.known)]
+    if not known:
+        return None
+    newest = max(known, key=lambda v: v.revision)
+    ended = newest.invalidated_at
+    if not ended or not _known_by(newest.invalidated_known_at, as_of.known) or aware(ended) > as_of.valid:
+        return None
+    return _as_known(newest, as_of.known)
 
 
 async def relations_as_of(

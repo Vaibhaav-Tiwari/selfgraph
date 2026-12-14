@@ -203,6 +203,23 @@ def test_a_list_reads_relations_as_of_a_time_on_every_surface(capsys):
         assert [r["from_entity"] for r in listed] == ["person:ann"]
 
 
+def test_include_invalidated_keeps_retired_relations_to_what_known_at_knew():
+    g = employment_graph("list-retired-known-at", contradiction="supersede")
+    before = instant()
+    acme = run(g.relations.create("person:ann", "WORKS_AT", "company:acme", event_time="2024-01-01"))
+    learned = instant()
+    run(g.relations.create("person:ann", "WORKS_AT", "company:globex", event_time="2024-08-01"))
+
+    def held(**at):
+        return [(r.to_entity, r.is_current) for r in run(g.relations.list(include_invalidated=True, **at)).items]
+
+    assert held(known_at="2025-01-01") == []
+    assert held(known_at=before) == []
+    assert held(known_at=learned) == [("company:acme", True)]
+    assert sorted(held()) == [("company:acme", False), ("company:globex", True)]
+    assert run(g.relations.get(acme.id)) is None
+
+
 def test_a_list_cursor_carries_as_of_and_known_at():
     g = staffed("list-as-of")
     first = run(g.relations.list(limit=1, as_of="2024-09-01"))
