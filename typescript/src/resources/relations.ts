@@ -207,10 +207,11 @@ export class Relations extends Resource {
       rtype ?? null,
       canonicalId(options.to_entity ?? null),
       options.include_invalidated ?? false,
-      ...[options.as_of, options.known_at, options.valid_from, options.valid_to].map((v) =>
-        typeof v === "string" ? v : toIso(v),
-      ),
+      ...[options.valid_from, options.valid_to].map((v) => (typeof v === "string" ? v : toIso(v))),
       options.valid_mode ?? "overlaps",
+      ...((options.as_of ?? options.known_at ?? null) === null
+        ? []
+        : [options.as_of, options.known_at].map((v) => (typeof v === "string" ? v : toIso(v)))),
     ];
     return this.pageById("relation", options, scope, async (store, ns, window) =>
       ops.listRelations(store, ns, {

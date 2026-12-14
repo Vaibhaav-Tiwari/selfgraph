@@ -179,11 +179,13 @@ class Relations(Resource):
                 rtype,
                 _canonical_id(to_entity),
                 include_invalidated,
-                *(
-                    v if isinstance(v, str) else to_iso(_ops.parse_time(v, ""))
-                    for v in (as_of, known_at, valid_from, valid_to)
-                ),
+                *(v if isinstance(v, str) else to_iso(_ops.parse_time(v, "")) for v in (valid_from, valid_to)),
                 valid_mode or "overlaps",
+                *(
+                    (v if isinstance(v, str) else to_iso(_ops.parse_time(v, "")) for v in (as_of, known_at))
+                    if as_of is not None or known_at is not None
+                    else ()
+                ),
             ],
             include_invalidated=include_invalidated,
             at=at,

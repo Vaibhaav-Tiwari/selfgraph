@@ -10,6 +10,11 @@ import { forEachStore, freshGraphs, SINGLE_EMPLOYER, type StoreSpec, tempKuzu, u
 
 const Q3 = { valid_from: "2024-07-01", valid_to: "2024-10-01" };
 
+const PRE_AS_OF_PLAIN =
+  "W251bGwsbnVsbCxudWxsLGZhbHNlLG51bGwsbnVsbCwib3ZlcmxhcHMiLCJyZWxhdGlvbjo3NDE2NDkwYjA3ZTQ5N2NiMGQ4NDQ5M2EiXQ==";
+const PRE_AS_OF_RANGE =
+  "W251bGwsbnVsbCxudWxsLGZhbHNlLCIyMDI0LTA3LTAxIiwiMjAyNC0xMC0wMSIsIm92ZXJsYXBzIiwicmVsYXRpb246YTRiNjk4OTY3ZmNlYjJjNzJjYzgxZjgzIl0=";
+
 const hired = (person: string, company: string, when: string) => ({
   entities: [
     { name: person, type: "Person" },
@@ -168,10 +173,28 @@ function suite(spec: StoreSpec) {
     const rest = await g.relations.list({ limit: 1, cursor: first.next_cursor!, as_of: "2024-09-01" });
     expect([...first.items, ...rest.items].map((r) => r.from_entity).sort()).toEqual(["person:ann", "person:bob"]);
     for (const other of [{}, { as_of: "2024-12-01" }, { as_of: "2024-09-01", known_at: "2024-09-01" }]) {
-      await expect(g.relations.list({ limit: 1, cursor: first.next_cursor!, ...other })).rejects.toThrow(
-        "was returned for other filters",
-      );
+      await expect(g.relations.list({ limit: 1, cursor: first.next_cursor!, ...other })).rejects.toMatchObject({
+        code: "invalid_cursor",
+      });
     }
+  });
+
+  it("resumes a list cursor from before as_of", async () => {
+    const g = await staffed(open({ schema: SINGLE_EMPLOYER }));
+    expect((await g.relations.list({ limit: 1 })).next_cursor).toBe(PRE_AS_OF_PLAIN);
+    const rest = await g.relations.list({ limit: 2, cursor: PRE_AS_OF_PLAIN });
+    expect(rest.items.map((r) => r.from_entity).sort()).toEqual(["person:ann", "person:bob"]);
+    const window = { valid_from: "2024-07-01", valid_to: "2024-10-01" };
+    expect((await g.relations.list({ limit: 1, ...window })).next_cursor).toBe(PRE_AS_OF_RANGE);
+    const ranged = await g.relations.list({ cursor: PRE_AS_OF_RANGE, ...window });
+    expect(ranged.items.map((r) => r.from_entity)).toEqual(["person:bob"]);
+    for (const at of [{ as_of: "2024-09-01" }, { known_at: "2024-09-01" }]) {
+      await expect(g.relations.list({ limit: 1, cursor: PRE_AS_OF_PLAIN, ...at })).rejects.toMatchObject({
+        code: "invalid_cursor",
+      });
+    }
+    const timed = (await g.relations.list({ limit: 1, as_of: "2024-12-01" })).next_cursor!;
+    await expect(g.relations.list({ limit: 1, cursor: timed })).rejects.toMatchObject({ code: "invalid_cursor" });
   });
 
   it("iterates relations as of a time across pages", async () => {
