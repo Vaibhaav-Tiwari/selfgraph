@@ -7,6 +7,18 @@ import { callTool, close, configure } from "../src/mcp.js";
 import { DEFAULT_SETTINGS } from "../src/runtime.js";
 import { forEachStore, freshGraphs, tempDir, tempKuzu } from "./helpers.js";
 
+const NAMES = ["Ann", "Bob", "Cy", "Dee", "Eve", "Fay"];
+const STAFF = NAMES.map((n) => `${n} works at Acme.`).join(" ");
+const STAFF_FACTS = {
+  entities: [{ type: "Company", name: "Acme" }, ...NAMES.map((n) => ({ type: "Person", name: n }))],
+  relations: NAMES.map((n) => ({
+    from_entity: `person:${n.toLowerCase()}`,
+    type: "WORKS_AT",
+    to_entity: "company:acme",
+    evidence: [{ quote: `${n} works at Acme.` }],
+  })),
+};
+
 const TEXT = "Ann Lee leads the Payments team at Acme. In March, Bob Diaz joined Payments.";
 const QUOTE = "Ann Lee leads the Payments team";
 const FACTS: FactsInput = {
@@ -42,6 +54,27 @@ const ADYEN: FactsInput = {
 async function evidenceOf(g: SelfGraph, id: string): Promise<Array<Array<string | null>>> {
   return (await g.relations.evidence(id)).items.map((ev) => [ev.source_id, ev.source_version, ev.quote ?? null]);
 }
+
+/**
+ * Write one version of the staff source in three calls, replace_source on the last.
+ * @param g (SelfGraph): the graph.
+ * @param restate (boolean | null): the last call's restate.
+ * @return (InsertResult): the last call's result.
+ */
+const writeInCalls = async (g: SelfGraph, restate: boolean | null) => {
+  const chunks = [STAFF_FACTS.relations.slice(0, 2), STAFF_FACTS.relations.slice(2, 4), STAFF_FACTS.relations.slice(4)];
+  let last = null;
+  for (const [i, chunk] of chunks.entries()) {
+    const end = i === chunks.length - 1;
+    last = await g.insert.text(STAFF, {
+      source_id: "staff",
+      replace_source: end,
+      restate: end ? restate : null,
+      facts: { entities: i === 0 ? STAFF_FACTS.entities : [], relations: chunk } as FactsInput,
+    });
+  }
+  return last!;
+};
 
 await forEachStore("insert.text with facts", (spec) => {
   const open = freshGraphs(spec, "withfacts");
@@ -122,6 +155,35 @@ await forEachStore("insert.text with facts", (spec) => {
     ]);
     const versions = await g.relations.versions(bob!);
     expect(versions.map((v) => [v.is_current, v.invalidated_by])).toEqual([[false, second.source_version]]);
+  });
+
+  it("keeps every call of a version written in several calls with restate false", async () => {
+    const g = open();
+    const last = await writeInCalls(g, false);
+    expect(last.source_diff?.retired).toEqual([]);
+    expect((await g.neighbors("company:acme", { direction: "in" })).relations).toHaveLength(6);
+  });
+
+  it("restates by default, so the last of several calls retires what earlier calls wrote", async () => {
+    const g = open();
+    const last = await writeInCalls(g, null);
+    expect(last.source_diff?.retired).toHaveLength(4);
+    expect((await g.neighbors("company:acme", { direction: "in" })).relations).toHaveLength(2);
+  });
+
+  it("keeps a dropped fact with restate false and needs facts for restate", async () => {
+    const g = open();
+    await g.insert.text(STAFF, { source_id: "staff", facts: STAFF_FACTS as FactsInput });
+    const second = await g.insert.text(STAFF, {
+      source_id: "staff",
+      replace_source: true,
+      restate: false,
+      facts: { entities: STAFF_FACTS.entities, relations: STAFF_FACTS.relations.slice(0, 5) } as FactsInput,
+    });
+    expect(second.source_diff?.retired).toEqual([]);
+    await expect(g.insert.text(STAFF, { source_id: "staff", replace_source: true, restate: false })).rejects.toThrow(
+      /restate applies to facts/,
+    );
   });
 
   it("retires what the facts no longer state on replace_source back to an older text", async () => {
@@ -374,6 +436,62 @@ await forEachStore("insert.text with facts", (spec) => {
     });
     expect((await g.relations.evidence(kept.id)).items.map((ev) => ev.quote)).toEqual(["a\x07b"]);
   });
+});
+
+it("passes restate false from the CLI and MCP to the last call of a split version", async () => {
+  const uri = tempKuzu("sg-withfacts-restate-");
+  const dir = tempDir("sg-withfacts-restate-");
+  const chunks = [STAFF_FACTS.relations.slice(0, 2), STAFF_FACTS.relations.slice(2, 4), STAFF_FACTS.relations.slice(4)];
+  const paths = chunks.map((chunk, i) => {
+    const path = join(dir, `part${i}.json`);
+    writeFileSync(path, JSON.stringify({ entities: i === 0 ? STAFF_FACTS.entities : [], relations: chunk }));
+    return path;
+  });
+  const flags = ["--store", "kuzu", "--uri", uri, "--namespace", "withfacts-restate"];
+  const out: string[] = [];
+  const write = vi.spyOn(process.stdout, "write").mockImplementation((chunk: unknown, ...rest: unknown[]) => {
+    out.push(String(chunk));
+    (rest.find((r) => typeof r === "function") as (() => void) | undefined)?.();
+    return true;
+  });
+  const cliRetired = async (source: string, extra: string[]) => {
+    for (const [i, path] of paths.entries()) {
+      out.length = 0;
+      const last = i === paths.length - 1 ? ["--replace-source", ...extra] : [];
+      expect(await main([...flags, "insert", "text", STAFF, "--source-id", source, "--facts", path, ...last])).toBe(0);
+    }
+    return (JSON.parse(out.join("")) as { source_diff: { retired: string[] } }).source_diff.retired;
+  };
+  try {
+    expect(await cliRetired("cli-default", [])).toHaveLength(4);
+    expect(await cliRetired("cli-split", ["--no-restate"])).toEqual([]);
+  } finally {
+    write.mockRestore();
+  }
+  await configure({ ...DEFAULT_SETTINGS, store: "kuzu", uri, namespace: "withfacts-restate-mcp", tools: "all" });
+  try {
+    for (const [source, restate, retired] of [
+      ["mcp-default", null, 4],
+      ["mcp-split", false, 0],
+    ] as const) {
+      let result: unknown = null;
+      for (const [i, chunk] of chunks.entries()) {
+        const last = i === chunks.length - 1;
+        const call = await callTool("insert_text", {
+          text: STAFF,
+          source_id: source,
+          replace_source: last,
+          restate: last ? restate : null,
+          facts: { entities: i === 0 ? STAFF_FACTS.entities : [], relations: chunk },
+        });
+        expect(call.isError).toBe(false);
+        result = call.result;
+      }
+      expect((result as { counts: { source_diff: { retired: number } } }).counts.source_diff.retired).toBe(retired);
+    }
+  } finally {
+    await close();
+  }
 });
 
 it("takes facts with the text through the CLI and MCP", async () => {

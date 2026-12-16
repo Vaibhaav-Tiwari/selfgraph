@@ -659,7 +659,7 @@ describe("MCP tools over Kuzu", () => {
     await configure();
     const keys = (name: string) => Object.keys(mcpTool(name).input).sort();
     expect(keys("insert_text")).toEqual(
-      "chunking contradiction event_time facts force full_result instructions metadata prompts replace_source resolver schema schema_mode source_id text".split(
+      "chunking contradiction event_time facts force full_result instructions metadata prompts replace_source resolver restate schema schema_mode source_id text".split(
         " ",
       ),
     );

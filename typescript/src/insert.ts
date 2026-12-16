@@ -109,6 +109,8 @@ export interface InsertTextOptions {
   redact?: Redact | null;
   /** Extract the text again even when source_id already holds it with the same event_time, metadata, and extraction settings. */
   force?: boolean;
+  /** With facts and replace_source, whether facts given with a text the source already holds restate the whole source: null or unset means yes; false for the last call of a version written in several calls, so it retires only what older versions stated. */
+  restate?: boolean | null;
 }
 
 export interface InsertFactsOptions {
@@ -144,6 +146,7 @@ const TEXT_KEYS = keysOf<InsertTextOptions>({
   resolver: true,
   contradiction: true,
   replace_source: true,
+  restate: true,
   chunking: true,
   facts: true,
   redact: true,
@@ -844,6 +847,15 @@ export class Insert {
     requireBool("replace_source", replaceSource);
     const force = options.force ?? false;
     requireBool("force", force);
+    const restate = options.restate ?? null;
+    if (restate !== null) {
+      requireBool("restate", restate);
+      if (options.facts == null) {
+        throw new ValidationError("restate applies to facts; extracted text never restates its source", {
+          field: "restate",
+        });
+      }
+    }
     const chunking = options.chunking ?? "tokens";
     requireChunking(chunking);
     if (replaceSource && options.source_id == null) {
@@ -886,7 +898,7 @@ export class Insert {
           default_event_time: eventTime,
           warnings: redactedWarning(secrets + found, hidden + held),
           replace_source: replaceSource,
-          restated: replaceSource,
+          restated: restate === null ? replaceSource : replaceSource && restate,
           chunking,
         },
         activeSchema,

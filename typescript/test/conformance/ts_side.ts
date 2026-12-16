@@ -5535,6 +5535,7 @@ export async function write(graph: SelfGraph): Promise<Record<string, unknown>> 
   out.restated_source = await restatedSource(graph);
   out.stated_again = await statedAgain(graph);
   out.restated_facts = await restatedFacts(graph);
+  out.split_version_facts = await splitVersionFacts(graph);
   out.retrieval_passage_ranking = await passageRanking(graph);
   out.retrieval_phrase_ranking = await phraseRanking(graph);
   out.retrieval_rerank = await rerankTiers(graph);
@@ -7003,6 +7004,36 @@ async function restatedFacts(graph: SelfGraph): Promise<unknown> {
   return toJsonable({
     steps: steps.map((s) => [s.source_version, s.source_diff, s.warnings.map((w) => [w.code, w.message])]),
     current: await Promise.all(first.relations.map(async (r) => (await g.relations.get(r.id)) !== null)),
+  });
+}
+
+async function splitVersionFacts(graph: SelfGraph): Promise<unknown> {
+  const g = new SelfGraph(graph.store, { namespace: `${graph.namespace}_split_version` });
+  const facts = (names: string[]): FactsInput => ({
+    entities: ["ann", ...names].map((name) => ({ type: "Thing", name })),
+    relations: names.map((n) => ({ from_entity: "thing:ann", type: "CALLS", to_entity: `thing:${n}` })),
+  });
+  const first = await g.insert.text("ann's file", { source_id: "file", facts: facts(["bob", "cy", "dee"]) });
+  const parts = [["bob"], ["cy"]];
+  const steps = [];
+  for (const [i, part] of parts.entries()) {
+    const last = i === parts.length - 1;
+    steps.push(
+      await g.insert.text("ann's file, again", {
+        source_id: "file",
+        replace_source: last,
+        restate: last ? false : null,
+        facts: facts(part),
+      }),
+    );
+  }
+  const error = await errorOf(() =>
+    g.insert.text("ann's file", { source_id: "file", replace_source: true, restate: false }),
+  );
+  return toJsonable({
+    diffs: steps.map((s) => s.source_diff),
+    current: await Promise.all(first.relations.map(async (r) => (await g.relations.get(r.id)) !== null)),
+    error,
   });
 }
 

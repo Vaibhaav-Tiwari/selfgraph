@@ -616,7 +616,9 @@ export const TOOLS: Tool[] = [
       " instructions and prompts override the extraction instructions and prompt templates for this call." +
       " replace_source (needs source_id and the write tool profile) treats the text as the new content of that" +
       " source: relations only its older versions stated are retired, and source_diff lists the kept, added, and" +
-      " retired relation ids." +
+      " retired relation ids. Facts given with a text the source already holds restate the whole source; for a" +
+      " version written in several calls, pass restate false (with facts and replace_source) on the last call so it" +
+      " retires only what older versions stated." +
       " chunking markdown splits the stored text on headings and keeps each chunk's section, which retrieve shows" +
       " above its passages." +
       INSERT_REPLY,
@@ -635,6 +637,7 @@ export const TOOLS: Tool[] = [
       chunking: z.enum(CHUNKINGS).default("tokens"),
       facts: optObj,
       force: z.boolean().default(false),
+      restate: z.boolean().nullish(),
       full_result: z.boolean().default(false),
     },
     run: async (g, a) => {
@@ -656,6 +659,7 @@ export const TOOLS: Tool[] = [
               prompts: a.prompts as ExtractionPrompts | null | undefined,
               facts: a.facts as FactsInput | null | undefined,
               force: a.force,
+              restate: a.restate ?? null,
             }),
           ),
         ) as Record<string, unknown>,

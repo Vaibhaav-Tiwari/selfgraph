@@ -1746,6 +1746,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     it.add_argument("--facts", help="a facts JSON file to store with the text instead of extracting, or '-' for stdin")
     it.add_argument(
+        "--no-restate",
+        dest="restate",
+        action="store_const",
+        const=False,
+        default=None,
+        help=(
+            "with --facts and --replace-source on the last call of a version written in several calls: retire only "
+            "what older versions stated, not what this version's earlier calls wrote"
+        ),
+    )
+    it.add_argument(
         "--force",
         action="store_true",
         help=(
@@ -1769,6 +1780,7 @@ def build_parser() -> argparse.ArgumentParser:
                 chunking=a.chunking,
                 facts=None if a.facts is None else read_json(a.facts, "facts"),
                 force=a.force,
+                restate=a.restate,
             )
         )
 

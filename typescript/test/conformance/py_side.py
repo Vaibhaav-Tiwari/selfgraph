@@ -4579,6 +4579,7 @@ async def write(graph):
     out["restated_source"] = await restated_source(graph)
     out["stated_again"] = await stated_again(graph)
     out["restated_facts"] = await restated_facts(graph)
+    out["split_version_facts"] = await split_version_facts(graph)
     out["retrieval_passage_ranking"] = await passage_ranking(graph)
     out["retrieval_phrase_ranking"] = await phrase_ranking(graph)
     out["retrieval_rerank"] = await rerank_tiers(graph)
@@ -6671,6 +6672,44 @@ async def restated_facts(graph):
         {
             "steps": [[s.source_version, s.source_diff, [[w.code, w.message] for w in s.warnings]] for s in steps],
             "current": [await g.relations.get(r.id) is not None for r in first.relations],
+        }
+    )
+
+
+async def split_version_facts(graph):
+    """Write a new version of a source in three calls, restate False on the last, and pass restate without facts.
+
+    @param graph (SelfGraph): the conformance graph, whose store holds a separate namespace for this case.
+    @return (dict): each call's diff, whether each first-version relation is current, and the error without facts.
+    """
+    g = SelfGraph(store=graph.store, namespace=f"{graph.namespace}_split_version")
+
+    def facts(names):
+        return {
+            "entities": [{"type": "Thing", "name": name} for name in ["ann", *names]],
+            "relations": [{"from_entity": "thing:ann", "type": "CALLS", "to_entity": f"thing:{n}"} for n in names],
+        }
+
+    first = await g.insert.text("ann's file", source_id="file", facts=facts(["bob", "cy", "dee"]))
+    parts = [["bob"], ["cy"]]
+    steps = []
+    for i, part in enumerate(parts):
+        last = i == len(parts) - 1
+        steps.append(
+            await g.insert.text(
+                "ann's file, again",
+                source_id="file",
+                replace_source=last,
+                restate=False if last else None,
+                facts=facts(part),
+            )
+        )
+    error = await error_of(g.insert.text("ann's file", source_id="file", replace_source=True, restate=False))
+    return to_jsonable(
+        {
+            "diffs": [s.source_diff for s in steps],
+            "current": [await g.relations.get(r.id) is not None for r in first.relations],
+            "error": error,
         }
     )
 

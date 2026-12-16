@@ -713,6 +713,24 @@ schema mode a fact outside the schema is rejected rather than dropped.
 raises `invalid_argument` on the `facts` field. The CLI takes `insert text TEXT
 --facts FILE`, and the MCP `insert_text` tool takes `facts`.
 
+To write one version over several calls, for a version too large for one
+write, send the same text with part of the facts in each call and pass
+`replace_source=True, restate=False` on the last one only. That call retires
+what older versions stated, not what the earlier calls of this version wrote:
+
+```python
+relations = facts["relations"]
+parts = [{"entities": facts["entities"], "relations": relations[i : i + 100]} for i in range(0, len(relations), 100)]
+for i, part in enumerate(parts):
+    last = i == len(parts) - 1
+    await graph.insert.text(text, source_id="note", facts=part, replace_source=last, restate=False if last else None)
+```
+
+Until the last call, the older version stays current. `restate` defaults to
+`None`, which restates as described above; `restate` without `facts` raises
+`invalid_argument` on the `restate` field. The CLI takes `--no-restate`, and
+the MCP `insert_text` tool takes `restate`.
+
 Relation evidence that names no `source_id` cites the call's `source_id`, in
 `insert.text` and `insert.facts`, so `{"quote": "..."}` is enough.
 

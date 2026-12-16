@@ -719,6 +719,7 @@ async def insert_text(
     chunking: Chunking = "tokens",
     facts: dict | None = None,
     force: StrictBool = False,
+    restate: StrictBool | None = None,
     full_result: StrictBool = False,
 ) -> dict[str, Any]:
     """Extract and upsert facts from text. Uses the
@@ -742,7 +743,9 @@ async def insert_text(
     instructions and prompt templates for this call.
     replace_source (needs source_id and the write tool profile) treats the text as the new content of that source:
     relations only its older versions stated are retired, and source_diff lists the kept, added, and retired relation
-    ids. chunking markdown splits the stored text on headings and keeps each chunk's section, which retrieve shows
+    ids. Facts given with a text the source already holds restate the whole source; for a version written in several
+    calls, pass restate false (with facts and replace_source) on the last call so it retires only what older versions
+    stated. chunking markdown splits the stored text on headings and keeps each chunk's section, which retrieve shows
     above its passages.
     The reply lists the ids of the first 50 entities, relations, preferences, decisions, and merges, the first 50
     warnings with at least one of each code, and the first 50 of source_diff's kept, added, and retired, counts every
@@ -767,6 +770,7 @@ async def insert_text(
                 chunking=chunking,
                 facts=facts,
                 force=force,
+                restate=restate,
             )
         )
     )

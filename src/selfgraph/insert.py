@@ -78,6 +78,7 @@ class Insert:
         facts: Extraction | Mapping[str, Any] | None = None,
         redact: Redact | None = None,
         force: bool = False,
+        restate: bool | None = None,
         **options: Unpack[_NoOptions],
     ) -> InsertResult:
         """Extract and upsert text facts; content.upsert_text is the noun path and insert.text its compatibility alias.
@@ -86,6 +87,9 @@ class Insert:
         versions of the source stated, and that this text no longer yields, is retired (invalidated_at set, nothing
         deleted, still visible to as_of), and the result's source_diff lists what was kept, added, and retired. Facts
         given with a text the source held before restate it, so what they no longer state is retired the same way.
+        A caller that writes one version's facts over several calls (a large version, split to bound each write)
+        passes restate=False on the last call, so that call retires only what older versions stated, not what its own
+        earlier calls wrote.
         Text that a current, complete version of source_id already holds, with the same event_time and metadata and
         extracted with the same extraction settings, is not extracted or written again (with replace_source, only when
         that version is the only current one); the result has a source_unchanged warning, unless force is set.
@@ -102,6 +106,9 @@ class Insert:
             resolver: Entity matching policy, defaulting to the graph's policy.
             contradiction: Conflict handling policy, defaulting to the graph's policy.
             replace_source: treat the text as a replacement of source_id's earlier versions.
+            restate: with facts and replace_source, whether facts given with a text the source already holds restate
+                the whole source; None (default) means yes; False for the last call of a version written in several
+                calls.
             chunking: "tokens", or "markdown" to split on headings and keep each chunk's section.
             facts: entities, relations, preferences, and decisions to store with the text instead of extracting
                 them; the text is still recorded as the source, and evidence without a source_id cites it.
@@ -127,6 +134,7 @@ class Insert:
                 "resolver",
                 "contradiction",
                 "replace_source",
+                "restate",
                 "chunking",
                 "facts",
                 "redact",
@@ -150,6 +158,7 @@ class Insert:
                 chunking=chunking,
                 facts=facts,
                 force=force,
+                restate=restate,
                 rules=rules,
             )
 
@@ -180,6 +189,7 @@ class Insert:
         facts: Extraction | Mapping[str, Any] | None = None,
         restated: bool = False,
         force: bool = False,
+        restate: bool | None = None,
         rules: Redactor | None,
     ) -> InsertResult:
         """Validate, extract, and write one text, as insert.text does inside its span.
@@ -199,6 +209,12 @@ class Insert:
         _require_optional_text("source_id", source_id)
         _require_bool("replace_source", replace_source)
         _require_bool("force", force)
+        if restate is not None:
+            _require_bool("restate", restate)
+            if facts is None:
+                raise ValidationError(
+                    "restate applies to facts; extracted text never restates its source", field="restate"
+                )
         require_chunking(chunking)
         if replace_source and source_id is None:
             raise ValidationError("replace_source needs a source_id: it replaces that source's earlier versions")
@@ -240,7 +256,7 @@ class Insert:
                 resolver=resolver,
                 contradiction=contradiction,
                 replace_source=replace_source,
-                restated=replace_source,
+                restated=replace_source if restate is None else replace_source and restate,
                 chunking=chunking,
             )
         extractor = self._c._build_extractor(

@@ -71,6 +71,71 @@ def test_replace_source_with_the_same_text_retires_what_the_facts_no_longer_stat
     assert (retired.is_current, retired.invalidated_by) == (False, second.source_version)
 
 
+NAMES = ["Ann", "Bob", "Cy", "Dee", "Eve", "Fay"]
+STAFF = " ".join(f"{n} works at Acme." for n in NAMES)
+STAFF_ENTITIES = [{"type": "Company", "name": "Acme"}] + [{"type": "Person", "name": n} for n in NAMES]
+STAFF_RELATIONS = [
+    {
+        "from_entity": f"person:{n.lower()}",
+        "type": "WORKS_AT",
+        "to_entity": "company:acme",
+        "evidence": [{"quote": f"{n} works at Acme."}],
+    }
+    for n in NAMES
+]
+
+
+def _write_in_calls(g, restate):
+    """One version of a source written in three calls, replace_source on the last, as a writer bounding each call."""
+    chunks = [STAFF_RELATIONS[0:2], STAFF_RELATIONS[2:4], STAFF_RELATIONS[4:6]]
+    out = None
+    for i, chunk in enumerate(chunks):
+        last = i == len(chunks) - 1
+        out = run(
+            g.insert.text(
+                STAFF,
+                source_id="staff",
+                replace_source=last,
+                restate=restate if last else None,
+                facts={"entities": STAFF_ENTITIES if i == 0 else [], "relations": chunk},
+            )
+        )
+    return out
+
+
+def test_a_version_written_in_several_calls_keeps_every_call_with_restate_false():
+    g = fresh_graph("restate-false")
+    last = _write_in_calls(g, restate=False)
+    assert last.source_diff.retired == []
+    current = run(g.neighbors("company:acme", direction="in")).relations
+    assert len(current) == 6
+
+
+def test_a_version_written_in_several_calls_restates_by_default():
+    """Without restate, the last call restates the stored text (#1218), so it retires what earlier calls wrote."""
+    g = fresh_graph("restate-default")
+    last = _write_in_calls(g, restate=None)
+    assert len(last.source_diff.retired) == 4
+    assert len(run(g.neighbors("company:acme", direction="in")).relations) == 2
+
+
+def test_restate_false_keeps_a_dropped_fact_and_needs_facts():
+    g = fresh_graph("restate-opt-out")
+    run(g.insert.text(STAFF, source_id="staff", facts={"entities": STAFF_ENTITIES, "relations": STAFF_RELATIONS}))
+    second = run(
+        g.insert.text(
+            STAFF,
+            source_id="staff",
+            replace_source=True,
+            restate=False,
+            facts={"entities": STAFF_ENTITIES, "relations": STAFF_RELATIONS[:5]},
+        )
+    )
+    assert second.source_diff.retired == []
+    with pytest.raises(ValidationError, match="restate applies to facts"):
+        run(g.insert.text(STAFF, source_id="staff", replace_source=True, restate=False))
+
+
 def test_replace_source_back_to_an_older_text_retires_what_the_facts_no_longer_state():
     g = fresh_graph("replace-revert")
 
@@ -266,6 +331,39 @@ def test_cli_and_mcp_take_facts_with_the_text(tmp_path, capsys):
         result = run(server.insert_text(TEXT, source_id="doc1", facts=FACTS))
         [relation_id] = result["relations"]
         assert run(server.get_relation(relation_id))["type"] == "LEADS"
+
+
+def test_cli_and_mcp_pass_restate_false_to_the_last_call_of_a_split_version(tmp_path, capsys):
+    chunks = [STAFF_RELATIONS[0:2], STAFF_RELATIONS[2:4], STAFF_RELATIONS[4:6]]
+    paths = [
+        json_file(tmp_path, f"part{i}.json", {"entities": STAFF_ENTITIES if i == 0 else [], "relations": chunk})
+        for i, chunk in enumerate(chunks)
+    ]
+
+    def cli_write(source, extra):
+        for i, path in enumerate(paths):
+            last = i == len(paths) - 1
+            capsys.readouterr()
+            flags = ["--replace-source", *extra] if last else []
+            assert kuzu_main(tmp_path, "insert", "text", STAFF, "--source-id", source, "--facts", path, *flags) == 0
+        return json.loads(capsys.readouterr().out)
+
+    assert len(cli_write("cli-default", [])["source_diff"]["retired"]) == 4
+    assert cli_write("cli-split", ["--no-restate"])["source_diff"]["retired"] == []
+    with mcp_session() as server:
+        for source, restate, retired in (("mcp-default", None, 4), ("mcp-split", False, 0)):
+            for i, chunk in enumerate(chunks):
+                last = i == len(chunks) - 1
+                result = run(
+                    server.insert_text(
+                        STAFF,
+                        source_id=source,
+                        replace_source=last,
+                        restate=restate if last else None,
+                        facts={"entities": STAFF_ENTITIES if i == 0 else [], "relations": chunk},
+                    )
+                )
+            assert result["counts"]["source_diff"]["retired"] == retired
 
 
 def test_a_source_that_drops_a_hand_written_preference_or_decision_leaves_it_current():
