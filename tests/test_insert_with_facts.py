@@ -119,9 +119,57 @@ def test_a_version_written_in_several_calls_restates_by_default():
     assert len(run(g.neighbors("company:acme", direction="in")).relations) == 2
 
 
+def _write_v2(g, kept, first_call):
+    """Write v1 (6 relations, one call), then v2 with kept in three calls; replace_source on the first or the last.
+
+    @param g (SelfGraph): the graph.
+    @param kept (list[dict]): v2's relations.
+    @param first_call (bool): replace_source on the first call (the #1709 workaround) instead of restate False last.
+    @return (tuple[dict, list, list]): v1's relation ids by name, current counts and retired ids after each call.
+    """
+    first = run(
+        g.insert.text(STAFF, source_id="staff", facts={"entities": STAFF_ENTITIES, "relations": STAFF_RELATIONS})
+    )
+    ids = {r.from_entity.split(":")[1]: r.id for r in first.relations}
+    counts, retired = [], []
+    for i, chunk in enumerate([kept[0:2], kept[2:4], kept[4:]]):
+        last = i == 2
+        res = run(
+            g.insert.text(
+                f"{STAFF} Staff list as of 2026.",
+                source_id="staff",
+                replace_source=i == 0 if first_call else last,
+                restate=None if first_call or not last else False,
+                facts={"entities": STAFF_ENTITIES if i == 0 else [], "relations": chunk},
+            )
+        )
+        counts.append(len(run(g.neighbors("company:acme", direction="in")).relations))
+        retired.append(res.source_diff.retired if res.source_diff else [])
+    return ids, counts, retired
+
+
+def test_a_new_version_written_in_several_calls_retires_only_what_it_drops():
+    """v2 drops Fay over three calls: nothing is retired between calls and kept relations get no new version."""
+    g = fresh_graph("restate-v2")
+    ids, counts, retired = _write_v2(g, STAFF_RELATIONS[:5], first_call=False)
+    kept = [ids[n.lower()] for n in NAMES[:5]]
+    assert counts == [6, 6, 5]
+    assert retired == [[], [], [ids["fay"]]]
+    current = {r.id for r in run(g.neighbors("company:acme", direction="in")).relations}
+    assert current == set(kept)
+    assert [len(run(g.relations.versions(rid))) for rid in kept] == [1] * 5
+    workaround = fresh_graph("restate-v2-first-call")
+    ids, counts, _ = _write_v2(workaround, STAFF_RELATIONS[:5], first_call=True)
+    assert counts == [2, 4, 5]
+    assert [len(run(workaround.relations.versions(ids[n.lower()]))) for n in NAMES[:5]] == [1, 1, 2, 2, 2]
+
+
 def test_restate_false_keeps_a_dropped_fact_and_needs_facts():
     g = fresh_graph("restate-opt-out")
-    run(g.insert.text(STAFF, source_id="staff", facts={"entities": STAFF_ENTITIES, "relations": STAFF_RELATIONS}))
+    first = run(
+        g.insert.text(STAFF, source_id="staff", facts={"entities": STAFF_ENTITIES, "relations": STAFF_RELATIONS})
+    )
+    fay = next(r.id for r in first.relations if r.from_entity == "person:fay")
     second = run(
         g.insert.text(
             STAFF,
@@ -132,8 +180,11 @@ def test_restate_false_keeps_a_dropped_fact_and_needs_facts():
         )
     )
     assert second.source_diff.retired == []
+    assert run(g.relations.get(fay)) is not None
     with pytest.raises(ValidationError, match="restate applies to facts"):
         run(g.insert.text(STAFF, source_id="staff", replace_source=True, restate=False))
+    with pytest.raises(ValidationError, match="restate must be a boolean, got string"):
+        run(g.insert.text(STAFF, source_id="staff", facts=FACTS, restate="no"))
 
 
 def test_replace_source_back_to_an_older_text_retires_what_the_facts_no_longer_state():

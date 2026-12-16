@@ -76,6 +76,34 @@ const writeInCalls = async (g: SelfGraph, restate: boolean | null) => {
   return last!;
 };
 
+/**
+ * Write v1 (6 relations, one call), then v2 with Fay dropped in three calls.
+ * @param g (SelfGraph): the graph.
+ * @param firstCall (boolean): replace_source on the first call (the #1709 workaround) instead of restate false on the last.
+ * @return (object): v1's relation ids by name, and the current count and retired ids after each v2 call.
+ */
+const writeV2 = async (g: SelfGraph, firstCall: boolean) => {
+  const first = await g.insert.text(STAFF, { source_id: "staff", facts: STAFF_FACTS as FactsInput });
+  const ids: Record<string, string> = Object.fromEntries(
+    first.relations.map((r) => [r.from_entity.split(":")[1]!, r.id]),
+  );
+  const kept = STAFF_FACTS.relations.slice(0, 5);
+  const counts: number[] = [];
+  const retired: string[][] = [];
+  for (const [i, chunk] of [kept.slice(0, 2), kept.slice(2, 4), kept.slice(4)].entries()) {
+    const last = i === 2;
+    const res = await g.insert.text(`${STAFF} Staff list as of 2026.`, {
+      source_id: "staff",
+      replace_source: firstCall ? i === 0 : last,
+      restate: firstCall || !last ? null : false,
+      facts: { entities: i === 0 ? STAFF_FACTS.entities : [], relations: chunk } as FactsInput,
+    });
+    counts.push((await g.neighbors("company:acme", { direction: "in" })).relations.length);
+    retired.push(res.source_diff?.retired ?? []);
+  }
+  return { ids, counts, retired };
+};
+
 await forEachStore("insert.text with facts", (spec) => {
   const open = freshGraphs(spec, "withfacts");
 
@@ -171,9 +199,28 @@ await forEachStore("insert.text with facts", (spec) => {
     expect((await g.neighbors("company:acme", { direction: "in" })).relations).toHaveLength(2);
   });
 
+  it("retires only what a new version written in several calls drops", async () => {
+    const g = open();
+    const v2 = await writeV2(g, false);
+    const kept = NAMES.slice(0, 5).map((n) => v2.ids[n.toLowerCase()]!);
+    expect(v2.counts).toEqual([6, 6, 5]);
+    expect(v2.retired).toEqual([[], [], [v2.ids.fay]]);
+    const current = (await g.neighbors("company:acme", { direction: "in" })).relations.map((r) => r.id);
+    expect(current.sort()).toEqual([...kept].sort());
+    expect(await Promise.all(kept.map(async (id) => (await g.relations.versions(id)).length))).toEqual([1, 1, 1, 1, 1]);
+    const workaround = open();
+    const first = await writeV2(workaround, true);
+    expect(first.counts).toEqual([2, 4, 5]);
+    const versions = NAMES.slice(0, 5).map(
+      async (n) => (await workaround.relations.versions(first.ids[n.toLowerCase()]!)).length,
+    );
+    expect(await Promise.all(versions)).toEqual([1, 1, 2, 2, 2]);
+  });
+
   it("keeps a dropped fact with restate false and needs facts for restate", async () => {
     const g = open();
-    await g.insert.text(STAFF, { source_id: "staff", facts: STAFF_FACTS as FactsInput });
+    const first = await g.insert.text(STAFF, { source_id: "staff", facts: STAFF_FACTS as FactsInput });
+    const fay = first.relations.find((r) => r.from_entity === "person:fay")!.id;
     const second = await g.insert.text(STAFF, {
       source_id: "staff",
       replace_source: true,
@@ -181,9 +228,13 @@ await forEachStore("insert.text with facts", (spec) => {
       facts: { entities: STAFF_FACTS.entities, relations: STAFF_FACTS.relations.slice(0, 5) } as FactsInput,
     });
     expect(second.source_diff?.retired).toEqual([]);
+    expect(await g.relations.get(fay)).not.toBeNull();
     await expect(g.insert.text(STAFF, { source_id: "staff", replace_source: true, restate: false })).rejects.toThrow(
       /restate applies to facts/,
     );
+    await expect(
+      g.insert.text(STAFF, { source_id: "staff", facts: FACTS, restate: "no" as unknown as boolean }),
+    ).rejects.toThrow(/restate must be a boolean, got string/);
   });
 
   it("retires what the facts no longer state on replace_source back to an older text", async () => {

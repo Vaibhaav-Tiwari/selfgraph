@@ -40,6 +40,20 @@ describe.skipIf(!specs.length)("cross-language conformance with the Python SDK",
           expect(nearMiss.warnings.map((w) => w.code)).toEqual(["basic_extraction", "caseless_script"]);
         }
         for (const ops of [pyOps, tsOps]) {
+          const split = (
+            ops as {
+              split_version_facts: {
+                diffs: Array<{ retired: string[] } | null>;
+                current: boolean[];
+                error: { code: string; field: string };
+              };
+            }
+          ).split_version_facts;
+          expect([split.diffs[0], split.diffs[1]?.retired.length]).toEqual([null, 1]);
+          expect(split.current.filter(Boolean)).toHaveLength(2);
+          expect([split.error.code, split.error.field]).toEqual(["invalid_argument", "restate"]);
+        }
+        for (const ops of [pyOps, tsOps]) {
           const openers = (ops as { opener_text: { entities: { id: string }[] } }).opener_text;
           expect(openers.entities.map((entity) => entity.id)).toEqual([
             "thing:evan-hall",
